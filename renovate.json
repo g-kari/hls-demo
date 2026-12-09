@@ -1,0 +1,1 @@
+{"$schema":"https://docs.renovatebot.com/renovate-schema.json","extends":["config:recommended"],"packageRules":[{"automerge":true,"automergeType":"pr","matchUpdateTypes":["minor","patch","pin","digest"],"platformAutomerge":false}],"timezone":"Asia/Tokyo"}

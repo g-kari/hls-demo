@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HLSクライアント制限デモ</title>
+<meta name="description" content="HLSストリーミング再生時にブラウザ・OSごとに異なるクライアント側の制限を、その場で判定して可視化するデモサイト。">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>HLSクライアント制限デモ</h1>
+  <p class="lead">同じHLSストリームでも、ブラウザとOSによって「再生できるか」「自動再生できるか」「DRMが通るか」は異なる。このページは今あなたが使っているクライアントの制限を、その場で実際に判定して表示する。</p>
+  <p class="ua">あなたの環境: <span id="ua-string">判定中</span></p>
+</header>
+
+<main>
+<section id="diagram">
+  <h2>HLS再生の流れと、制限がかかる場所</h2>
+  <p>HLSの再生は「プレイリスト取得 → セグメント取得 → デコード → 表示」の流れで進む。制限は各段階に別々の理由で存在する。下の図の番号は、このページ下部の判定項目と対応している。</p>
+  <div class="diagram-scroll">
+  <svg viewBox="0 0 960 190" role="img" aria-label="HLS再生パイプラインと制限ポイントの図">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#9a9a9a"></path>
+      </marker>
+    </defs>
+    <g class="stage">
+      <rect x="10" y="55" width="150" height="70"></rect>
+      <text x="85" y="85" text-anchor="middle">配信サーバー</text>
+      <text x="85" y="108" text-anchor="middle" class="small">m3u8 / セグメント</text>
+    </g>
+    <line x1="160" y1="90" x2="205" y2="90" class="flow"></line>
+    <g class="stage">
+      <rect x="210" y="55" width="170" height="70"></rect>
+      <text x="295" y="85" text-anchor="middle">取得・再生方式</text>
+      <text x="295" y="108" text-anchor="middle" class="small">ネイティブ / MSE</text>
+    </g>
+    <line x1="380" y1="90" x2="425" y2="90" class="flow"></line>
+    <g class="stage">
+      <rect x="430" y="55" width="150" height="70"></rect>
+      <text x="505" y="85" text-anchor="middle">復号・デコード</text>
+      <text x="505" y="108" text-anchor="middle" class="small">EME / コーデック</text>
+    </g>
+    <line x1="580" y1="90" x2="625" y2="90" class="flow"></line>
+    <g class="stage">
+      <rect x="630" y="55" width="150" height="70"></rect>
+      <text x="705" y="85" text-anchor="middle">再生ポリシー</text>
+      <text x="705" y="108" text-anchor="middle" class="small">自動再生 / 省電力</text>
+    </g>
+    <line x1="780" y1="90" x2="825" y2="90" class="flow"></line>
+    <g class="stage">
+      <rect x="830" y="55" width="120" height="70"></rect>
+      <text x="890" y="85" text-anchor="middle">表示</text>
+      <text x="890" y="108" text-anchor="middle" class="small">PiP / 全画面</text>
+    </g>
+    <g class="pin">
+      <circle cx="295" cy="30" r="12"></circle><text x="295" y="35" text-anchor="middle">1</text>
+      <circle cx="505" cy="30" r="12"></circle><text x="505" y="35" text-anchor="middle">2</text>
+      <circle cx="705" cy="30" r="12"></circle><text x="705" y="35" text-anchor="middle">3</text>
+      <circle cx="890" cy="30" r="12"></circle><text x="890" y="35" text-anchor="middle">4</text>
+    </g>
+    <g class="pin-note">
+      <text x="295" y="160" text-anchor="middle">対応コーデックと実装の差</text>
+      <text x="505" y="160" text-anchor="middle">DRMはOSごとに別方式</text>
+      <text x="705" y="160" text-anchor="middle">ユーザー操作が前提</text>
+      <text x="890" y="160" text-anchor="middle">端末側の表示制約</text>
+    </g>
+  </svg>
+  </div>
+</section>
+
+<section id="player">
+  <h2>プレイヤーで試す</h2>
+  <div class="player-grid">
+    <div class="player-main">
+      <video id="video" controls playsinline muted></video>
+      <div class="controls-row">
+        <label for="stream-select">ストリーム</label>
+        <select id="stream-select"></select>
+        <span id="engine-badge" class="badge">未開始</span>
+      </div>
+      <div class="controls-row">
+        <label for="abr-mode">ABR</label>
+        <select id="abr-mode">
+          <option value="auto">自動（帯域に追随）</option>
+          <option value="manual">手動（レベル固定）</option>
+        </select>
+        <label for="level-select">レベル</label>
+        <select id="level-select" disabled></select>
+      </div>
+      <p class="note">再生方式は環境で自動的に決まる。Safari系はブラウザ内蔵のネイティブ再生、それ以外は hls.js が MSE 経由で再生する。方式によってABRの制御可否や取得できる統計が変わる点が、制限そのものの一例である。</p>
+    </div>
+    <div class="stats">
+      <h3>再生中の実測値</h3>
+      <dl class="stats-list">
+        <dt>再生方式</dt><dd id="stat-engine">-</dd>
+        <dt>現在のレベル</dt><dd id="stat-level">-</dd>
+        <dt>解像度</dt><dd id="stat-resolution">-</dd>
+        <dt>レベルビットレート</dt><dd id="stat-bitrate">-</dd>
+        <dt>推定帯域（hls.js）</dt><dd id="stat-bandwidth">-</dd>
+        <dt>バッファ残量</dt><dd id="stat-buffer">-</dd>
+        <dt>レイテンシ（ライブ時）</dt><dd id="stat-latency">-</dd>
+        <dt>ドロップフレーム</dt><dd id="stat-dropped">-</dd>
+        <dt>再生状態</dt><dd id="stat-state">-</dd>
+      </dl>
+      <p class="note">ネイティブ再生（Safari）では推定帯域やレベル情報がJavaScriptから取得できない。取得できる統計の範囲自体が再生方式依存である。</p>
+    </div>
+  </div>
+</section>
+
+<section id="checks">
+  <h2>このクライアントの制限一覧</h2>
+  <p>ページ読み込み時に自動で判定する。自動再生だけは、実際に再生を試みる必要があるためボタンから実行する。</p>
+
+  <h3><span class="pin-num">1</span> 取得・再生方式</h3>
+  <table class="check-table">
+    <tbody>
+      <tr><th>ネイティブHLS再生</th><td id="check-native-hls" class="result">判定中</td>
+        <td class="why">HLSはApple発祥の規格で、Safariはブラウザ自体が再生する。ChromeやFirefoxはネイティブ対応せず、MSEとhls.jsの組み合わせが前提になる。方式が違うと、使えるAPIも統計情報も変わる。</td></tr>
+      <tr><th>MSE（Media Source Extensions）</th><td id="check-mse" class="result">判定中</td>
+        <td class="why">hls.jsはMSEにセグメントを流し込んで再生する。iPhoneのSafariは長くMSE未対応だったため、hls.jsが動かずネイティブ再生に任せるしかなかった。</td></tr>
+      <tr><th>hls.js 動作可否</th><td id="check-hlsjs" class="result">判定中</td>
+        <td class="why">MSEが使える環境でのみhls.jsは動作する。動けばABRの制御や統計取得が可能になる反面、実装と検証は配信側の責任になる。</td></tr>
+      <tr><th>fMP4 / CMAF セグメント</th><td id="check-fmp4" class="result">判定中</td>
+        <td class="why">MSE経由の再生では、コンテナ形式の対応がブラウザごとに異なる。TS前提の実装とfMP4前提の実装が混在するため、配信側は形式ごとに検証が必要になる。</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="pin-num">2</span> 復号・デコード（DRM）</h3>
+  <table class="check-table">
+    <tbody>
+      <tr><th>Widevine（Google）</th><td id="check-widevine" class="result">判定中</td>
+        <td class="why">ChromeとAndroidの標準DRM。ブラウザに組み込まれたCDMが復号するため、対応可否はOSとブラウザの組み合わせで決まる。</td></tr>
+      <tr><th>PlayReady（Microsoft）</th><td id="check-playready" class="result">判定中</td>
+        <td class="why">EdgeとWindows、Xbox系の標準DRM。同じコンテンツでも、クライアントごとに別方式の暗号化とライセンスサーバーが必要になる。</td></tr>
+      <tr><th>FairPlay（Apple）</th><td id="check-fairplay" class="result">判定中</td>
+        <td class="why">SafariとiOSの標準DRM。ライセンス取得の手順が他方式と異なり、Safari向けだけ実装が分岐する典型例である。</td></tr>
+    </tbody>
+  </table>
+  <p class="note">判定は <code>requestMediaKeySystemAccess</code> に一般的な構成を渡した結果であり、実際の配信では堅牢性レベル（ハードウェアDRM必須など）の要求でさらに絞られる。</p>
+
+  <h3><span class="pin-num">3</span> 再生ポリシー</h3>
+  <table class="check-table">
+    <tbody>
+      <tr><th>ミュート自動再生</th><td id="check-autoplay-muted" class="result">未実行</td>
+        <td class="why">音のない再生は多くのブラウザで許可される。プレビューや背景動画はこの前提で設計される。</td></tr>
+      <tr><th>音あり自動再生</th><td id="check-autoplay-sound" class="result">未実行</td>
+        <td class="why">音ありの自動再生は、ユーザーがページを操作した履歴などの条件を満たさないとブロックされる。広告の暴発を防ぐための制限である。</td></tr>
+    </tbody>
+  </table>
+  <div class="controls-row">
+    <button id="btn-autoplay-test" type="button">自動再生を実際に試す</button>
+    <span id="autoplay-note" class="note">テスト用の短い映像を画面外で再生試行し、成功したかどうかだけを記録する。</span>
+  </div>
+
+  <h3><span class="pin-num">4</span> 表示まわり</h3>
+  <table class="check-table">
+    <tbody>
+      <tr><th>Picture-in-Picture</th><td id="check-pip" class="result">判定中</td>
+        <td class="why">対応APIがブラウザごとに異なる。iOS Safariは標準のrequestPictureInPictureではなく独自のプレゼンテーションモードを使う。</td></tr>
+      <tr><th>全画面表示</th><td id="check-fullscreen" class="result">判定中</td>
+        <td class="why">iPhoneのSafariでは要素の全画面化ができず、video要素専用の全画面に移行する。その際カスタムUIは使えなくなる。</td></tr>
+      <tr><th>AirPlay</th><td id="check-airplay" class="result">判定中</td>
+        <td class="why">AirPlayの可否判定はApple系ブラウザの独自イベントでしか取れない。他ブラウザでは投げ先の有無自体を検出できない。</td></tr>
+      <tr><th>playsinline（インライン再生）</th><td id="check-playsinline" class="result">判定中</td>
+        <td class="why">iPhoneでplaysinline属性がない動画は、再生と同時に強制的に全画面へ移行する。ページ内で小さく再生させたい場合は属性が必須になる。</td></tr>
+    </tbody>
+  </table>
+  <div class="controls-row">
+    <button id="btn-inline-test" type="button">playsinlineなしで再生してみる</button>
+    <span class="note">テスト映像が全画面で立ち上がるかどうかを確認する（iPhoneでのみ差が出る）。閉じれば元の画面に戻る。</span>
+  </div>
+  <video id="inline-test-video" class="test-video" src="" muted loop></video>
+</section>
+
+<section id="about">
+  <h2>このデモについて</h2>
+  <p>再生しているストリームは、Apple、BipBop、Mux、Unified Streamingが検証用に公開しているサンプルである。判定結果はこのページを開いたブラウザとOSのものであり、同じ端末でもブラウザを変えると結果が変わる。制限の多くは「ブラウザの実装差」と「ユーザー体験を守るためのポリシー」の二つに由来する。</p>
+</section>
+</main>
+
+<footer>
+  <p>HLSクライアント制限デモ / ソース: <a href="https://github.com/g-kari/hls-demo">github.com/g-kari/hls-demo</a></p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
