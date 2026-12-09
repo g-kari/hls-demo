@@ -117,3 +117,47 @@ for (const width of [320,390,1365]) {
     assert.equal(await tab.locator('#audio-player').evaluate(el=>Math.round(el.getBoundingClientRect().width) <= el.parentElement.clientWidth),true);
   },{viewport:{width,height:850}}));
 }
+
+test('ten independent audio tags: individually play one, then all; count real progress and stop', () => page(async tab => {
+  await tab.goto(url);
+  assert.equal(await tab.locator('#audio-lab-list audio').count(),10);
+  await play(tab,'#audio-lab-list li:first-child audio');
+  await wait(tab,'audio-lab-count','ピーク 1');
+  await tab.locator('#audio-lab-play').click();
+  await wait(tab,'audio-lab-outcome','再生開始 10 / 10');
+  await wait(tab,'audio-lab-count','ピーク 10');
+  await tab.locator('#audio-lab-stop').click();
+  await wait(tab,'audio-lab-outcome','すべて停止');
+  assert.equal(await tab.locator('#audio-lab-list audio').evaluateAll(items=>items.filter(e=>!e.paused).length),0);
+  assert.match(await tab.locator('#audio-lab-count').innerText(), /進んだ: 0 .*ピーク 10/);
+}));
+test('ten HLS instances actually progress; switching mode disposes the old elements', () => page(async tab => {
+  await tab.goto(url);
+  await tab.selectOption('#audio-lab-source','hls');
+  await tab.waitForFunction(()=>Array.from(document.querySelectorAll('#audio-lab-list .badge')).every(el=>el.textContent.startsWith('hls.js：')));
+  assert.equal(await tab.locator('#audio-lab-list audio').count(),10);
+  await tab.locator('#audio-lab-play').click();
+  await wait(tab,'audio-lab-outcome','再生開始 10 / 10');
+  await wait(tab,'audio-lab-count','ピーク 10');
+  const old = await tab.locator('#audio-lab-list audio').first().elementHandle();
+  await tab.selectOption('#audio-lab-source','direct');
+  assert.equal(await old.evaluate(el=>el.paused && !el.isConnected && !el.hasAttribute('src')),true);
+  await wait(tab,'audio-lab-count','ピーク 0');
+}));
+test('ten-audio report separates policy refusal from unsupported media', () => page(async tab => {
+  await tab.addInitScript(()=>{
+    const original = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      if (this.getAttribute('aria-label') === '音声プレイヤー 3') {
+        return Promise.reject(new DOMException('forced browser test','NotAllowedError'));
+      }
+      if (this.getAttribute('aria-label') === '音声プレイヤー 7') {
+        return Promise.reject(new DOMException('forced media test','NotSupportedError'));
+      }
+      return original.call(this);
+    };
+  });
+  await tab.goto(url);
+  await tab.locator('#audio-lab-play').click();
+  await wait(tab,'audio-lab-outcome','再生開始 8 / 10、ポリシー拒否 1、その他の失敗・未判定 1');
+}));
