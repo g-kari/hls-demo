@@ -380,6 +380,429 @@ document.getElementById('btn-inline-test').addEventListener('click', function ()
   }
 });
 
+/* ===== 音声のみHLS =====
+   検証済みストリーム（2026-12-09に実リクエストで確認）:
+   - マスター/メディアプレイリストとも 200、Origin付きリクエストで
+     Access-Control-Allow-Origin: * を確認。AACセグメントも 206 + CORS を確認。
+   音声のみバリアントはマスター内の gear0（CODECS="mp4a.40.2"のみ、映像なし）。 */
+var AUDIO_STREAMS = [
+  {
+    name: 'BipBop 音声のみバリアント（AAC-LC / 映像トラックなし）',
+    url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/gear0/prog_index.m3u8',
+    master: false
+  },
+  {
+    name: 'BipBop マスター（EXT-X-MEDIA 音声グループ切替つき）',
+    url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8',
+    master: true
+  }
+];
+
+var audioEl = document.getElementById('audio');
+var audioHls = null;
+var audioEngine = 'none'; // 'native' | 'hlsjs' | 'none'
+
+function destroyAudioHls() {
+  if (audioHls) {
+    audioHls.destroy();
+    audioHls = null;
+  }
+}
+
+function setupMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: 'BipBop（音声のみHLSデモ）',
+      artist: 'HLSクライアント制限デモ',
+      album: '検証用サンプルストリーム'
+    });
+  } catch (e) { /* メタデータ設定失敗時は無視 */ }
+}
+
+function populateAudioTracks() {
+  var trackSelect = document.getElementById('audio-track-select');
+  trackSelect.innerHTML = '';
+  if (!audioHls || !audioHls.audioTracks || audioHls.audioTracks.length === 0) {
+    trackSelect.disabled = true;
+    var opt = document.createElement('option');
+    opt.textContent = '切替対象なし';
+    trackSelect.appendChild(opt);
+    return;
+  }
+  audioHls.audioTracks.forEach(function (track, i) {
+    var o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = track.name + (track.lang ? '（' + track.lang + '）' : '');
+    trackSelect.appendChild(o);
+  });
+  trackSelect.value = String(audioHls.audioTrack);
+  trackSelect.disabled = false;
+}
+
+function loadAudioStream(index) {
+  var stream = AUDIO_STREAMS[index];
+  destroyAudioHls();
+  var badge = document.getElementById('audio-engine-badge');
+  var trackSelect = document.getElementById('audio-track-select');
+  trackSelect.innerHTML = '';
+  trackSelect.disabled = true;
+
+  if (window.Hls && Hls.isSupported()) {
+    audioEngine = 'hlsjs';
+    audioHls = new Hls({ enableWorker: true });
+    audioHls.loadSource(stream.url);
+    audioHls.attachMedia(audioEl);
+    audioHls.on(Hls.Events.MANIFEST_PARSED, function () {
+      badge.textContent = '再生方式: hls.js（MSE）';
+      badge.className = 'badge live';
+      populateAudioTracks();
+    });
+    audioHls.on(Hls.Events.AUDIO_TRACKS_UPDATED, function () { populateAudioTracks(); });
+    audioHls.on(Hls.Events.ERROR, function (event, data) {
+      if (data && data.fatal) {
+        badge.textContent = 'エラー: ' + data.type + ' / ' + data.details;
+        badge.className = 'badge';
+      }
+    });
+  } else if (canNativeHls()) {
+    audioEngine = 'native';
+    audioEl.src = stream.url;
+    badge.textContent = '再生方式: ネイティブ（ブラウザ内蔵）';
+    badge.className = 'badge live';
+  } else {
+    audioEngine = 'none';
+    badge.textContent = 'このブラウザではHLSを再生できません';
+    badge.className = 'badge';
+  }
+  document.getElementById('astat-engine').textContent =
+    audioEngine === 'hlsjs' ? 'hls.js（MSE）' : audioEngine === 'native' ? 'ネイティブ' : '再生不可';
+}
+
+document.getElementById('audio-track-select').addEventListener('change', function (e) {
+  if (audioHls) {
+    audioHls.audioTrack = parseInt(e.target.value, 10);
+  }
+});
+
+audioEl.addEventListener('play', setupMediaSession);
+
+function updateAudioStats() {
+  var trackEl = document.getElementById('astat-track');
+  var bitrateEl = document.getElementById('astat-bitrate');
+  var latencyEl = document.getElementById('astat-latency');
+
+  if (audioEngine === 'hlsjs' && audioHls) {
+    var tracks = audioHls.audioTracks || [];
+    var current = tracks[audioHls.audioTrack];
+    trackEl.textContent = current ? current.name : '-';
+    // 音声のみバリアント単体では levels、グループ再生時は audioTracks 側にビットレートがある
+    var br = 0;
+    if (current && current.bitrate) br = current.bitrate;
+    if (!br && audioHls.levels && audioHls.levels[audioHls.currentLevel]) {
+      br = audioHls.levels[audioHls.currentLevel].bitrate;
+    }
+    bitrateEl.textContent = br ? fmtBitrate(br) : '-';
+    latencyEl.textContent = (audioHls.liveSyncPosition != null && isFinite(audioHls.latency))
+      ? audioHls.latency.toFixed(1) + ' 秒' : '-（VOD）';
+  } else if (audioEngine === 'native') {
+    trackEl.textContent = '取得不可（ネイティブ再生）';
+    bitrateEl.textContent = '取得不可';
+    latencyEl.textContent = '取得不可';
+  }
+
+  var bufferText = '-';
+  try {
+    if (audioEl.buffered.length > 0) {
+      for (var i = 0; i < audioEl.buffered.length; i++) {
+        if (audioEl.currentTime >= audioEl.buffered.start(i) && audioEl.currentTime <= audioEl.buffered.end(i)) {
+          bufferText = (audioEl.buffered.end(i) - audioEl.currentTime).toFixed(1) + ' 秒';
+          break;
+        }
+      }
+    }
+  } catch (e) { /* buffered取得失敗時は '-' のまま */ }
+  document.getElementById('astat-buffer').textContent = bufferText;
+  document.getElementById('astat-state').textContent =
+    audioEl.paused ? '停止中' : '再生中（' + audioEl.playbackRate + 'x）';
+}
+
+setInterval(updateAudioStats, 500);
+
+/* ===== 音声コーデック判定 ===== */
+function codecResult(nativeType, mseType) {
+  var a = document.createElement('audio');
+  var native = a.canPlayType(nativeType);
+  var mseOk = null;
+  if (typeof window.MediaSource !== 'undefined' && typeof MediaSource.isTypeSupported === 'function' && mseType) {
+    mseOk = MediaSource.isTypeSupported(mseType);
+  }
+  return { native: native, mse: mseOk };
+}
+
+function codecText(r) {
+  var nativeText = r.native === 'probably' ? '直接再生: 対応（probably）'
+    : r.native === 'maybe' ? '直接再生: たぶん対応（maybe）' : '直接再生: 非対応';
+  var mseText = r.mse === null ? 'MSE: 判定不可' : r.mse ? 'MSE: 対応' : 'MSE: 非対応';
+  return { text: nativeText + ' / ' + mseText, ok: r.native !== '' || r.mse === true };
+}
+
+function runAudioCodecChecks() {
+  var defs = [
+    ['check-codec-aaclc', 'audio/mp4; codecs="mp4a.40.2"', 'audio/mp4; codecs="mp4a.40.2"'],
+    ['check-codec-heaac', 'audio/mp4; codecs="mp4a.40.5"', 'audio/mp4; codecs="mp4a.40.5"'],
+    ['check-codec-mp3', 'audio/mpeg', 'audio/mp4; codecs="mp4a.40.34"'],
+    ['check-codec-dolby', 'audio/mp4; codecs="ec-3"', 'audio/mp4; codecs="ec-3"'],
+    ['check-codec-opus', 'audio/mp4; codecs="opus"', 'audio/mp4; codecs="opus"'],
+    ['check-codec-flac', 'audio/mp4; codecs="flac"', 'audio/mp4; codecs="flac"']
+  ];
+  defs.forEach(function (d) {
+    var r = codecText(codecResult(d[1], d[2]));
+    setResult(d[0], r.text, r.ok ? 'ok' : 'ng');
+  });
+  // AC-3単体も結果に含めるため、Dolby行はEC-3優先で判定し注記は文面側に任せる
+  var ms = 'mediaSession' in navigator;
+  setResult('check-mediasession',
+    ms ? '対応（再生時にメタデータを設定する）' : '非対応',
+    ms ? 'ok' : 'ng');
+}
+
+/* ===== 音声の自動再生テスト（読み込み直後） ===== */
+function tryAudioAutoplayOnLoad() {
+  setResult('check-audio-autoplay-load', '試行中', 'unknown pulse');
+  var testAudio = document.createElement('audio');
+  testAudio.style.display = 'none';
+  document.body.appendChild(testAudio);
+  var testHls = null;
+  var done = false;
+  var finish = function (ok) {
+    if (done) return;
+    done = true;
+    try { testAudio.pause(); } catch (e) { /* noop */ }
+    if (testHls) testHls.destroy();
+    testAudio.remove();
+    setResult('check-audio-autoplay-load',
+      ok ? '再生できた（この環境では許可）' : 'ブロックされた（ユーザー操作が必要）',
+      ok ? 'ok' : 'ng');
+  };
+  var attempt = function () {
+    testAudio.play().then(function () { finish(true); }).catch(function () { finish(false); });
+  };
+  if (window.Hls && Hls.isSupported()) {
+    testHls = new Hls();
+    testHls.loadSource(AUDIO_STREAMS[0].url);
+    testHls.attachMedia(testAudio);
+    testHls.on(Hls.Events.MANIFEST_PARSED, attempt);
+    testHls.on(Hls.Events.ERROR, function () { finish(false); });
+  } else if (canNativeHls()) {
+    testAudio.src = AUDIO_STREAMS[0].url;
+    testAudio.addEventListener('loadedmetadata', attempt, { once: true });
+    testAudio.addEventListener('error', function () { finish(false); }, { once: true });
+  } else {
+    finish(false);
+  }
+  setTimeout(function () { finish(false); }, 8000);
+}
+
+document.getElementById('btn-audio-autoplay-test').addEventListener('click', function () {
+  setResult('check-audio-autoplay-click', '試行中', 'unknown pulse');
+  audioEl.play().then(function () {
+    setResult('check-audio-autoplay-click', '再生できた（操作をきっかけに許可）', 'ok');
+    document.getElementById('audio-autoplay-note').textContent =
+      'テスト完了。操作をきっかけにした再生は、表示直後の自動再生より許可されやすい。';
+  }).catch(function () {
+    setResult('check-audio-autoplay-click', 'ブロックされた', 'ng');
+  });
+});
+
+/* ===== 多数音声トラックのデモ =====
+   検証済みストリーム（2026-12-09に実リクエストで確認）:
+   THEOplayer公開 Elephants Dream。マスター 200 + CORS *、
+   音声レンディションのプレイリスト 200 + CORS *、AACセグメント 200。
+   音声グループ "aac" に3トラック（en DEFAULT / es AUTOSELECT / en コメンタリー）。 */
+var MULTI_URL = 'https://cdn.theoplayer.com/video/elephants-dream/playlist.m3u8';
+var multiEl = document.getElementById('multi-audio');
+var multiHls = null;
+var switchStartedAt = 0;
+var switchWaiting = false;
+var switchPending = false;
+
+multiEl.addEventListener('waiting', function () {
+  if (switchPending) switchWaiting = true;
+});
+multiEl.addEventListener('playing', function () {
+  if (!switchPending) return;
+  switchPending = false;
+  var elapsed = Math.round(performance.now() - switchStartedAt);
+  setResult('check-multi-switch',
+    '切替反映まで約 ' + elapsed + ' ms（再バッファ: ' + (switchWaiting ? 'あり' : 'なし') + '）',
+    'ok');
+});
+
+function renderManifestTrackList() {
+  var list = document.getElementById('multi-track-list');
+  fetch(MULTI_URL).then(function (res) { return res.text(); }).then(function (text) {
+    var items = [];
+    text.split('\n').forEach(function (line) {
+      if (line.indexOf('#EXT-X-MEDIA:') !== 0) return;
+      if (!/TYPE=AUDIO/.test(line)) return;
+      function attr(name) {
+        var m = line.match(new RegExp(name + '="([^"]*)"'));
+        return m ? m[1] : null;
+      }
+      var name = attr('NAME') || '(名前なし)';
+      var lang = attr('LANGUAGE') || '-';
+      var def = /DEFAULT=YES/.test(line) ? 'YES' : 'NO';
+      var auto = /AUTOSELECT=YES/.test(line) ? 'YES' : 'NO';
+      items.push(name + ' — LANGUAGE=' + lang + ' / DEFAULT=' + def + ' / AUTOSELECT=' + auto);
+    });
+    list.innerHTML = '';
+    if (items.length === 0) {
+      var li0 = document.createElement('li');
+      li0.textContent = '音声トラックが見つからなかった';
+      list.appendChild(li0);
+      return;
+    }
+    items.forEach(function (t) {
+      var li = document.createElement('li');
+      li.textContent = t;
+      list.appendChild(li);
+    });
+  }).catch(function () {
+    list.innerHTML = '';
+    var li = document.createElement('li');
+    li.textContent = 'マニフェストの取得に失敗した';
+    list.appendChild(li);
+  });
+}
+
+function runMultiChecks() {
+  // デフォルトトラックの選ばれ方（hls.jsの初期選択を実測）
+  if (multiHls && multiHls.audioTracks && multiHls.audioTracks.length > 0) {
+    var tracks = multiHls.audioTracks;
+    var initial = tracks[multiHls.audioTrack];
+    var defaultTrack = null;
+    tracks.forEach(function (t) { if (t.default) defaultTrack = t; });
+    var langs = (navigator.languages && navigator.languages.length)
+      ? navigator.languages : [navigator.language];
+    var langMatch = null;
+    tracks.forEach(function (t) {
+      if (langMatch || !t.lang) return;
+      for (var i = 0; i < langs.length; i++) {
+        if (t.lang.toLowerCase() === String(langs[i]).toLowerCase().split('-')[0] && t.autoselect) {
+          langMatch = t;
+          break;
+        }
+      }
+    });
+    var reason = '理由は特定できず';
+    if (initial && defaultTrack && initial === defaultTrack) {
+      reason = 'DEFAULT=YESのトラックがそのまま選ばれた';
+    } else if (initial && langMatch && initial === langMatch) {
+      reason = '端末の言語（' + langs[0] + '）と一致するAUTOSELECTトラックが選ばれた';
+    }
+    setResult('check-multi-default',
+      '初期選択: ' + (initial ? initial.name : '不明') + '。' + reason +
+      '（端末の言語設定: ' + langs.join(', ') + '）',
+      'ok');
+  } else if (audioEngine === 'native' || canNativeHls()) {
+    setResult('check-multi-default',
+      'ネイティブ再生では初期選択トラックをJavaScriptから取得できない（OS側が決定）', 'unknown');
+  }
+
+  // 見え方: hls.js の列挙可否と、メディア要素の audioTracks API 有無
+  var viaHls = (multiHls && multiHls.audioTracks) ? multiHls.audioTracks.length : 0;
+  var elemTracks = ('audioTracks' in multiEl && multiEl.audioTracks)
+    ? multiEl.audioTracks.length : null;
+  if (viaHls > 0) {
+    setResult('check-multi-visibility',
+      'hls.js経由: ' + viaHls + '件を列挙・切替可能' +
+      (elemTracks !== null ? ' / audio要素のaudioTracks: ' + elemTracks + '件' : ' / audio要素のaudioTracks: なし'),
+      'ok');
+  } else if (elemTracks !== null && elemTracks > 0) {
+    setResult('check-multi-visibility',
+      'audio要素のaudioTracksで ' + elemTracks + ' 件見える（ブラウザ独自）', 'ok');
+  } else {
+    setResult('check-multi-visibility',
+      'JavaScriptからは一覧を取得できない（ネイティブ再生。切替はOSの音声メニュー側）', 'unknown');
+  }
+}
+
+function loadMultiStream() {
+  var badge = document.getElementById('multi-engine-badge');
+  var select = document.getElementById('multi-track-select');
+  if (window.Hls && Hls.isSupported()) {
+    multiHls = new Hls({ enableWorker: true });
+    multiHls.loadSource(MULTI_URL);
+    multiHls.attachMedia(multiEl);
+    multiHls.on(Hls.Events.MANIFEST_PARSED, function () {
+      badge.textContent = '再生方式: hls.js（MSE）';
+      badge.className = 'badge live';
+      select.innerHTML = '';
+      multiHls.audioTracks.forEach(function (track, i) {
+        var o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = track.name + (track.lang ? '（' + track.lang + '）' : '');
+        select.appendChild(o);
+      });
+      select.value = String(multiHls.audioTrack);
+      select.disabled = multiHls.audioTracks.length === 0;
+      runMultiChecks();
+    });
+    multiHls.on(Hls.Events.ERROR, function (event, data) {
+      if (data && data.fatal) {
+        badge.textContent = 'エラー: ' + data.type + ' / ' + data.details;
+        badge.className = 'badge';
+      }
+    });
+  } else if (canNativeHls()) {
+    multiEl.src = MULTI_URL;
+    badge.textContent = '再生方式: ネイティブ（切替はOSの音声メニュー側）';
+    badge.className = 'badge live';
+    multiEl.addEventListener('loadedmetadata', function () { runMultiChecks(); }, { once: true });
+  } else {
+    badge.textContent = 'このブラウザではHLSを再生できません';
+    badge.className = 'badge';
+  }
+  renderManifestTrackList();
+}
+
+document.getElementById('multi-track-select').addEventListener('change', function (e) {
+  if (!multiHls) return;
+  switchStartedAt = performance.now();
+  switchWaiting = false;
+  switchPending = true;
+  setResult('check-multi-switch', '切替中', 'unknown pulse');
+  multiHls.audioTrack = parseInt(e.target.value, 10);
+  if (multiEl.paused) {
+    // 停止中は playing が来ないため、canplay 相当で打ち切る
+    setTimeout(function () {
+      if (!switchPending) return;
+      switchPending = false;
+      var elapsed = Math.round(performance.now() - switchStartedAt);
+      setResult('check-multi-switch',
+        '停止中のため反映時間は未計測（再生開始後に切替が反映される。経過 ' + elapsed + ' ms時点）',
+        'unknown');
+    }, 3000);
+  }
+});
+
+function initAudio() {
+  var select = document.getElementById('audio-stream-select');
+  AUDIO_STREAMS.forEach(function (s, i) {
+    var opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = s.name;
+    select.appendChild(opt);
+  });
+  select.addEventListener('change', function () {
+    loadAudioStream(parseInt(select.value, 10));
+  });
+  runAudioCodecChecks();
+  loadAudioStream(0);
+  tryAudioAutoplayOnLoad();
+}
+
 /* ===== 初期化 ===== */
 (function init() {
   var select = document.getElementById('stream-select');
@@ -394,4 +817,6 @@ document.getElementById('btn-inline-test').addEventListener('click', function ()
   });
   runCapabilityChecks();
   loadStream(STREAMS[0].url);
+  initAudio();
+  loadMultiStream();
 })();

@@ -175,6 +175,117 @@
   <video id="inline-test-video" class="test-video" src="" muted loop></video>
 </section>
 
+<section id="audio">
+  <h2>音声のみHLS（audio）の場合</h2>
+  <p>音声だけをHLSで配る場合、映像とは制限の出どころが変わる。コーデックの対応差は映像以上にブラウザ間でばらつき、「ミュートで自動再生」という映像側の抜け道も使えない。ここでは音声専用のプレイヤーと判定を用意した。</p>
+
+  <h3>音声プレイヤーで試す</h3>
+  <div class="player-grid">
+    <div class="player-main">
+      <audio id="audio" controls></audio>
+      <div class="controls-row">
+        <label for="audio-stream-select">ストリーム</label>
+        <select id="audio-stream-select"></select>
+        <span id="audio-engine-badge" class="badge">未開始</span>
+      </div>
+      <div class="controls-row">
+        <label for="audio-track-select">音声トラック</label>
+        <select id="audio-track-select" disabled></select>
+        <span class="note">マスタープレイリスト側にだけEXT-X-MEDIAの音声グループ（BipBop Audio 1 / 2）がある。切替はhls.js再生時のみ可能で、ネイティブ再生ではJavaScriptから音声トラックを選ぶAPI自体がない。</span>
+      </div>
+      <p class="note">検証に使う音声のみストリームは、BipBopのマスタープレイリストに含まれる音声のみバリアント（CODECSがmp4a.40.2のみ、映像トラックなし）のメディアプレイリストである。プレイリスト・セグメントとも200応答と <code>Access-Control-Allow-Origin: *</code> を実リクエストで確認済み。再生が始まるとMedia Session APIにメタデータを設定するので、対応環境ではロック画面やメディアコントロールに曲名が表示される。</p>
+    </div>
+    <div class="stats">
+      <h3>音声の実測値</h3>
+      <dl class="stats-list">
+        <dt>再生方式</dt><dd id="astat-engine">-</dd>
+        <dt>音声トラック</dt><dd id="astat-track">-</dd>
+        <dt>ビットレート</dt><dd id="astat-bitrate">-</dd>
+        <dt>バッファ残量</dt><dd id="astat-buffer">-</dd>
+        <dt>レイテンシ（ライブ時）</dt><dd id="astat-latency">-</dd>
+        <dt>再生状態</dt><dd id="astat-state">-</dd>
+      </dl>
+      <p class="note">ネイティブ再生（Safari）ではトラック一覧もビットレートも取得できない。音声でも「取れる情報は再生方式しだい」という制限は映像と同じである。</p>
+    </div>
+  </div>
+
+  <h3>音声コーデックの対応</h3>
+  <p>各コーデックについて、audio要素で直接再生できるか（canPlayType）と、MSEに流し込めるか（MediaSource.isTypeSupported）を別々に判定する。HLSの音声はAAC-LCが事実上の標準で、それ以外は「配信できても端末で鳴らない」ことがある。</p>
+  <table class="check-table">
+    <tbody>
+      <tr><th>AAC-LC</th><td id="check-codec-aaclc" class="result">判定中</td>
+        <td class="why">HLSの標準コーデック。ほぼすべてのクライアントが対応し、迷ったらこれを選ぶ前提になっている。</td></tr>
+      <tr><th>HE-AAC（v1 / v2）</th><td id="check-codec-heaac" class="result">判定中</td>
+        <td class="why">低ビットレートの音声配信向け。デコーダ自体の対応は広いが、MSE経由ではブラウザごとに扱いが分かれやすい。</td></tr>
+      <tr><th>MP3</th><td id="check-codec-mp3" class="result">判定中</td>
+        <td class="why">レガシーなコーデック。audio要素では鳴っても、HLS＋MSEの経路では扱えないことが多い。新規のHLS配信ではほぼ使われない。</td></tr>
+      <tr><th>AC-3 / EC-3（Dolby Digital / Plus）</th><td id="check-codec-dolby" class="result">判定中</td>
+        <td class="why">テレビやセットトップボックスでは一般的だが、ブラウザではOSのデコーダとライセンスに左右され、対応は限定的。サラウンド配信で問題になりやすい。</td></tr>
+      <tr><th>Opus</th><td id="check-codec-opus" class="result">判定中</td>
+        <td class="why">WebRTCでは標準だが、HLS（fMP4/CMAF）での採用はまだ限られる。Safariの対応が遅れた代表例で、ブラウザ差が大きい。</td></tr>
+      <tr><th>FLAC</th><td id="check-codec-flac" class="result">判定中</td>
+        <td class="why">ロスレス配信向け。帯域を大きく食ううえ対応ブラウザも限られ、ハイレゾ配信は専用アプリ前提になりがちである。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>音声の再生ポリシーとバックグラウンド再生</h3>
+  <table class="check-table">
+    <tbody>
+      <tr><th>ページ表示直後の音あり自動再生</th><td id="check-audio-autoplay-load" class="result">判定中</td>
+        <td class="why">映像には「ミュートなら自動再生可」という抜け道があるが、音声のみではミュート再生に意味がなく、実質的に音あり自動再生の許可がそのまま必要になる。このページでも読み込み直後に一度だけ試行し、結果を表示している。</td></tr>
+      <tr><th>ボタン操作後の音あり再生</th><td id="check-audio-autoplay-click" class="result">未実行</td>
+        <td class="why">ユーザー操作をきっかけにした再生は多くのブラウザで許可される。ただし操作自体が許可条件になるため、表示直後の自動再生とは条件が違う点に注意。</td></tr>
+      <tr><th>Media Session API</th><td id="check-mediasession" class="result">判定中</td>
+        <td class="why">曲名やアートワークをOS側に渡し、ロック画面やイヤホンのボタンで操作できるようにするAPI。バックグラウンド再生を実用にするにはほぼ必須だが、対応と挙動はブラウザごとに異なる。</td></tr>
+      <tr><th>バックグラウンド / 画面ロック時の再生</th><td class="result unknown">自動判定不可</td>
+        <td class="why">audio要素の音声は画面ロック後も再生が続くのが基本。一方、video要素で音声だけを流すとモバイルではバックグラウンドで止められることがあるため、音声配信では要素の選び方自体が制限になる。</td></tr>
+      <tr><th>iOSの消音スイッチの影響</th><td class="result unknown">自動判定不可</td>
+        <td class="why">消音スイッチは着信音や通知音のためのもので、audio要素によるメディア再生は原則ミュートされない。ただしWeb Audio APIは既定では消音スイッチの影響を受けるため、同じ音声でも再生経路で挙動が変わる。</td></tr>
+      <tr><th>着信などの音声割り込み</th><td class="result unknown">自動判定不可</td>
+        <td class="why">電話の着信、音声アシスタント、他アプリの再生開始で、一時停止や音量低下（ダッキング）が起きる。Webには割り込みの理由を知る標準APIがなく、pauseイベントから推測するしかない。</td></tr>
+      <tr><th>ライブ音声の遅延</th><td class="result unknown">自動判定不可</td>
+        <td class="why">遅延の仕組みは映像と同じで、セグメント長とプレイリストの保持数がそのまま遅延になる。ラジオ系のHLSは安定優先で数十秒遅れることも多く、LL-HLSの部分セグメントで数秒まで詰めるにはサーバーとクライアント双方の対応が要る。</td></tr>
+    </tbody>
+  </table>
+  <div class="controls-row">
+    <button id="btn-audio-autoplay-test" type="button">音あり再生を実際に試す</button>
+    <span id="audio-autoplay-note" class="note">上の音声プレイヤーで、操作をきっかけにした音あり再生ができるかを確認する。</span>
+  </div>
+
+  <h3>音声トラックが多数ある場合（10トラックなど）</h3>
+  <p>多言語配信では、1つの音声グループに10トラック前後が並ぶことがある。仕組みはトラック数に依存せず、マニフェストに全トラックを列挙し、クライアントは選んだ1トラックだけを落とす。10トラックちょうどの公開検証ストリームは確認できなかったため、ここでは音声グループの構造が同じ検証済みサンプル（THEOplayer公開のElephants Dream、音声3トラック：英語／スペイン語／コメンタリー）で実演する。このサンプルは映像つきストリームだが、音声グループの切替を試す目的でaudio要素で再生している（映像は表示されない）。マニフェスト・音声プレイリスト・セグメントとも200応答と <code>Access-Control-Allow-Origin: *</code> を実リクエストで確認済み。</p>
+  <div class="player-grid">
+    <div class="player-main">
+      <audio id="multi-audio" controls></audio>
+      <div class="controls-row">
+        <label for="multi-track-select">音声トラック</label>
+        <select id="multi-track-select" disabled></select>
+        <span id="multi-engine-badge" class="badge">未開始</span>
+      </div>
+      <p class="note">トラックを切り替えると、再生位置は保たれたまま次のセグメント境界から新しい音声に差し替わる。切り替えにかかった時間と、再バッファ（waitingイベント）が起きたかどうかを下の判定欄に実測表示する。</p>
+    </div>
+    <div class="stats">
+      <h3>マニフェスト上の音声グループ</h3>
+      <ul id="multi-track-list" class="track-list">
+        <li>読み込み中</li>
+      </ul>
+      <p class="note">EXT-X-MEDIA（TYPE=AUDIO）の実物である。全トラックがマニフェストに載っていても、実際にダウンロードされるのは選択中の1トラック分だけであり、トラック数が増えても帯域はほぼ増えない。</p>
+    </div>
+  </div>
+  <table class="check-table">
+    <tbody>
+      <tr><th>デフォルトトラックの選ばれ方</th><td id="check-multi-default" class="result">判定中</td>
+        <td class="why">選択の優先順位は「DEFAULT=YESのトラック」「AUTOSELECT=YESかつ端末の言語設定とLANGUAGEが一致するトラック」の順が基本。10トラックあっても、配信側がDEFAULTとAUTOSELECTをどう付けるかで初期トラックが決まる。判定欄には、このクライアントでの初期選択とその理由を表示する。</td></tr>
+      <tr><th>hls.jsとSafariネイティブでの見え方</th><td id="check-multi-visibility" class="result">判定中</td>
+        <td class="why">hls.jsでは音声トラックをJavaScriptから列挙・切替できる。一方Safariのネイティブ再生では、トラック選択はOS側の音声メニューに委ねられ、ページのJavaScriptからは一覧も選択状態も取得できないことが多い。同じマニフェストでも「配信側がUIを作れるか」が方式で変わる。</td></tr>
+      <tr><th>切替時の遅延・再バッファ</th><td id="check-multi-switch" class="result">未実行</td>
+        <td class="why">切替は即座ではなく、次のセグメント境界から反映される。新しいトラックのセグメントを取りに行くため、バッファに余裕がないと短い無音や再バッファが入る。上のセレクトで切り替えると実測値を表示する。</td></tr>
+      <tr><th>トラック名・言語ラベルの表示差異</th><td class="result unknown">自動判定不可</td>
+        <td class="why">NAME属性とLANGUAGE属性は配信側の自由記述に近い。hls.jsはNAMEをそのまま出すが、Safariのネイティブメニューは言語名をOSの表記で表示するなど、同じトラックでも見え方が一致しない。多言語配信ではラベルの付け方がそのまま使い勝手になる。</td></tr>
+    </tbody>
+  </table>
+</section>
+
 <section id="about">
   <h2>このデモについて</h2>
   <p>再生しているストリームは、Apple、BipBop、Mux、Unified Streamingが検証用に公開しているサンプルである。判定結果はこのページを開いたブラウザとOSのものであり、同じ端末でもブラウザを変えると結果が変わる。制限の多くは「ブラウザの実装差」と「ユーザー体験を守るためのポリシー」の二つに由来する。</p>

@@ -90,6 +90,11 @@ video#video {
   display: block;
 }
 
+audio#audio {
+  width: 100%;
+  display: block;
+}
+
 .controls-row {
   display: flex;
   align-items: center;
@@ -161,6 +166,9 @@ code { background: var(--bg-soft); padding: 1px 5px; border-radius: 3px; font-si
 }
 
 .test-video { width: 100%; max-width: 480px; aspect-ratio: 16 / 9; background: #000; display: block; margin-top: 12px; }
+
+.track-list { margin: 0; padding-left: 1.2em; font-size: 0.92rem; }
+.track-list li { margin-bottom: 6px; word-break: break-all; }
 
 footer {
   border-top: 1px solid var(--line);
