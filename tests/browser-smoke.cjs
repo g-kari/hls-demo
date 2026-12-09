@@ -44,7 +44,7 @@ async function play(tab,id) {
   }
   await tab.waitForFunction(id => document.querySelector(id).currentTime > 0.15 && !document.querySelector(id).paused, id, {timeout:7000});
 }
-test('HD and low variants load; real video advances and manual ABR resets on source change', () => page(async tab => {
+test('HD and low variants load; real video advances and manual ABR stays in sync across source changes', () => page(async tab => {
   await tab.goto(url);
   assert.deepEqual(await tab.locator('[id]').evaluateAll(nodes => nodes.map(n=>n.id).filter((x,i,a)=>a.indexOf(x)!==i)),[]);
   await tab.waitForFunction(()=>document.querySelector('#level-select').options.length === 2);
@@ -54,13 +54,16 @@ test('HD and low variants load; real video advances and manual ABR resets on sou
   await play(tab,'#video');
   await wait(tab,'stat-resolution','160 × 90');
   await tab.selectOption('#stream-select',{index:2});
-  assert.equal(await tab.locator('#abr-mode').inputValue(),'auto');
+  assert.equal(await tab.locator('#abr-mode').inputValue(),'manual');
   assert.equal(await tab.locator('#level-select').isDisabled(),true);
   await tab.selectOption('#stream-select',{index:0});
   await tab.waitForFunction(()=>document.querySelector('#level-select').options.length === 2);
-  assert.equal(await tab.locator('#level-select').isDisabled(),true);
-  await tab.selectOption('#abr-mode','manual');
   assert.equal(await tab.locator('#level-select').isEnabled(),true);
+  assert.equal(await tab.locator('#level-select').inputValue(),'0');
+  await play(tab,'#video');
+  await wait(tab,'stat-resolution','160 × 90');
+  await tab.selectOption('#abr-mode','auto');
+  assert.equal(await tab.locator('#level-select').isDisabled(),true);
 }));
 test('the original audio button advances the audio-only player, with no duplicate ID exception', () => page(async tab => {
   await tab.goto(url);

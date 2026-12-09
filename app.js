@@ -14,7 +14,8 @@ const STREAMS = [
 ];
 const AUDIO_STREAMS = [
   ['内蔵テスト音声（AAC-LC / 440 Hz）', SAMPLE_AUDIO],
-  ['Apple BipBop 音声のみ（AAC-LC）', 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/gear0/prog_index.m3u8']
+  ['Elephants Dream 英語音声（AAC）', 'https://cdn.theoplayer.com/video/elephants-dream/en/chunklist_w370587926_b160000_ao_slen_t64RW5nbGlzaA==.m3u8'],
+  ['Apple BipBop 音声のみ（AAC-LC / バイトレンジ）', 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/gear0/prog_index.m3u8']
 ];
 
 function setResult(id, text, state = 'unknown') {
@@ -152,7 +153,7 @@ function createPlayer(el, badge, hooks = {}) {
     }
 
     try {
-      const instance = new Hls({ enableWorker: true });
+      const instance = new Hls({ enableWorker: hooks.enableWorker?.(url) ?? true });
       hls = instance;
       const event = (name, fn) => {
         if (Hls.Events[name]) instance.on(Hls.Events[name], (_event, data) => {
@@ -187,23 +188,38 @@ const audioEl = $('audio-player');
 const multiEl = $('multi-video');
 const levelSelect = $('level-select');
 const abrMode = $('abr-mode');
+let displayedLevel = -1;
+let manualLevel = null;
 
 function displayLevels(player) {
   const levels = player.hls?.levels || [];
   const usable = levels.length > 1 && player.status !== 'error';
   abrMode.disabled = !usable;
   levelSelect.disabled = !usable || abrMode.value !== 'manual';
-  const active = player.hls?.currentLevel ?? -1;
+  const active = displayedLevel;
   setOptions(levelSelect, levels.map((level, i) => [String(i), (level.height ? level.height + 'p' : '音声のみ') +
     ' / ' + bitrate(level.bitrate)]), player.engine === 'native' ? 'ブラウザが選択' : '取得待ち');
-  if (levels[active]) levelSelect.value = String(active);
+  if (levels.length && abrMode.value === 'manual') {
+    const matched = manualLevel && levels.findIndex(l => l.height === manualLevel.height && l.bitrate === manualLevel.bitrate);
+    const sameHeight = manualLevel?.height && levels.findIndex(l => l.height === manualLevel.height);
+    const next = [matched,sameHeight,active,0].find(index => Number.isInteger(index) && index >= 0 && levels[index]);
+    levelSelect.value = String(next);
+  } else if (levels[active]) {
+    levelSelect.value = String(active);
+  }
 }
 
 const video = createPlayer(videoEl, $('engine-badge'), {
-  reset(player) { abrMode.value = 'auto'; displayLevels(player); updateVideoStats(player); },
-  manifest: displayLevels,
+  reset(player) { displayedLevel = -1; displayLevels(player); updateVideoStats(player); },
+  manifest(player) {
+    displayLevels(player);
+    if (abrMode.value === 'manual' && !levelSelect.disabled) {
+      player.hls.currentLevel = Number(levelSelect.value);
+    }
+  },
   state(player) { if (player.status === 'error') displayLevels(player); updateVideoStats(player); },
   events: { LEVEL_SWITCHED(player, data) {
+    if (Number.isInteger(data.level)) displayedLevel = data.level;
     if (abrMode.value === 'auto' && data.level >= 0) levelSelect.value = String(data.level);
     updateVideoStats(player);
   } }
@@ -216,21 +232,23 @@ abrMode.addEventListener('change', () => {
   if (abrMode.value === 'auto') {
     video.hls.currentLevel = -1;
   } else if (levelSelect.value !== '' && video.hls.levels[selected]) {
+    manualLevel = video.hls.levels[selected];
     video.hls.currentLevel = selected;
   }
 });
 levelSelect.addEventListener('change', () => {
   if (video.hls && !levelSelect.disabled && levelSelect.value !== '' && video.hls.levels[Number(levelSelect.value)]) {
+    manualLevel = video.hls.levels[Number(levelSelect.value)];
     video.hls.currentLevel = Number(levelSelect.value);
   }
 });
 
 function updateVideoStats(player) {
   const hls = player.status === 'error' ? null : player.hls;
-  const level = hls?.levels?.[hls.currentLevel];
+  const level = hls?.levels?.[displayedLevel];
   const quality = videoEl.getVideoPlaybackQuality?.();
   $('stat-engine').textContent = engineLabel(player.engine);
-  $('stat-level').textContent = level ? (hls.currentLevel + 1) + ' / ' + hls.levels.length : '—';
+  $('stat-level').textContent = level ? (displayedLevel + 1) + ' / ' + hls.levels.length : '—';
   $('stat-bitrate').textContent = bitrate(level?.bitrate);
   $('stat-bandwidth').textContent = videoEl.readyState ? bitrate(hls?.bandwidthEstimate) : '—';
   $('stat-latency').textContent = latency(hls);
@@ -242,13 +260,16 @@ function updateVideoStats(player) {
 }
 
 const audio = createPlayer(audioEl, $('audio-engine-badge'), {
-  reset: updateAudioStats, state: updateAudioStats
+  reset: updateAudioStats, state: updateAudioStats,
+  // This packed AAC byte-range sample had issues in the worker transmux path.
+  enableWorker: (url) => !url.includes('/bipbop_16x9/gear0/')
 });
 function updateAudioStats(player) {
   $('astat-engine').textContent = engineLabel(player.engine);
-  $('astat-bitrate').textContent = player.status === 'error' ? '—' : bitrate(player.hls?.levels?.[player.hls.currentLevel]?.bitrate);
+  const level = player.hls?.levels?.[player.hls.currentLevel] || player.hls?.levels?.[player.hls.loadLevel];
+  $('astat-bitrate').textContent = player.status === 'error' ? '—' : bitrate(level?.bitrate);
   $('astat-buffer').textContent = buffered(audioEl);
-  $('astat-latency').textContent = latency(player.hls);
+  $('astat-latency').textContent = player.status === 'error' ? '—' : latency(player.hls);
   $('astat-state').textContent = stateOf(audioEl, player.status);
 }
 audioEl.addEventListener('playing', () => {

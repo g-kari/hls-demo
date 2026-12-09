@@ -99,7 +99,7 @@
         <label for="level-select">レベル</label>
         <select id="level-select" disabled></select>
       </div>
-      <p class="note">自動では hls.js を優先し、初期化できないときはブラウザ内蔵のHLSを使う。両方を選べる場合は同じ映像を見比べられる。ストリームを変えると画質選択は自動に戻る。</p>
+      <p class="note">自動では hls.js を優先し、初期化できないときはブラウザ内蔵のHLSを使う。両方を選べる場合は同じ映像を見比べられる。手動なら次のストリームでも同じ解像度を優先し、なければ最初の画質を選ぶ。</p>
     </div>
     <div class="stats">
       <h3>再生中の実測値</h3>
@@ -200,7 +200,7 @@
         <select id="audio-stream-select"></select>
         <span id="audio-engine-badge" class="badge" role="status">未開始</span>
       </div>
-      <p class="note">内蔵サンプルはAAC-LC音声だけのHLS。映像を含むマスターは音声専用の例と分け、下の3トラックのプレイヤーで試す。</p>
+      <p class="note">内蔵サンプル・Elephants Dream・Apple BipBopはいずれも音声だけのHLS。BipBopは1つのAACファイルをバイト範囲で分割して読むサンプル。映像を含むマスターは音声専用の例と分け、下の3トラックのプレイヤーで試す。</p>
     </div>
     <div class="stats">
       <h3>音声の実測値</h3>
