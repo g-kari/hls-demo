@@ -1,37 +1,25 @@
 # HLSクライアント制限デモ
 
-HLSストリーミングを再生するときに、ブラウザとOSの組み合わせで変わる「クライアント側の制限」を、その場で判定して可視化する静的デモサイトです。
+ブラウザのHLS再生方式、画質切替、音声トラック切替と再生ポリシーを、その場で確かめる静的デモです。再生はプレイヤーの再生ボタンから開始します。
 
-## 確認できる制限
+- **映像**：内蔵の2画質サンプルと外部サンプルを比較。hls.js とネイティブを両方選べる環境では、同じ映像で比較できます。手動画質はストリーム切替時に自動へ戻ります。
+- **音声のみ**：AAC-LCで実再生を試します。外部配信の障害や対応形式の違いは、ポリシー拒否とは分けて表示します。
+- **音声3トラック**：440 / 550 / 660 Hzの音を切り替えます。切替時間はライブラリの完了イベントを計測するもので、聞こえた時刻ではありません。
+- **判定の範囲**：DRMはEMEの構成を受理するかだけを確認します。ライセンス取得・実再生は未検証です。AirPlay、全画面、PiPは利用可能なAPIまたは観測結果を報告し、特定実機の対応を保証しません。
+- **再生ポリシー**：短い同梱メディアで、表示直後とユーザー操作後を分けて確認します。
 
-| 区分 | 項目 | 判定方法 |
-|---|---|---|
-| 取得・再生方式 | ネイティブHLS再生 | `canPlayType('application/vnd.apple.mpegurl')` |
-| 取得・再生方式 | MSE対応 | `window.MediaSource` の有無 |
-| 取得・再生方式 | hls.js動作可否 | `Hls.isSupported()` |
-| 取得・再生方式 | fMP4 / CMAF | `MediaSource.isTypeSupported()` |
-| DRM | Widevine / PlayReady / FairPlay | `navigator.requestMediaKeySystemAccess()` |
-| 再生ポリシー | ミュート自動再生 / 音あり自動再生 | 実際に再生を試行して結果を表示 |
-| 表示 | Picture-in-Picture | 標準APIとiOS独自方式の両方を判定 |
-| 表示 | 全画面表示 | 要素全画面とiPhoneのvideo専用全画面を区別 |
-| 表示 | AirPlay | WebKit独自イベント（検出できる環境のみ） |
-| 表示 | playsinline | iPhoneでの強制全画面化の有無をテスト再生で確認 |
-
-再生中は、現在のABRレベル・解像度・ビットレート・推定帯域・バッファ残量・ドロップフレーム数も実測表示します（取得できる項目は再生方式によって変わります）。
-
-## 使い方
-
-静的ファイルだけのサイトです。任意の静的ホスティングに置くか、ローカルで簡易サーバーを立てて開いてください。
+## 起動・テスト
 
 ```sh
 python3 -m http.server 8000
-# http://localhost:8000 を開く
+# http://localhost:8000/
+npm ci
+npx playwright install chromium
+npm test
 ```
 
-再生するストリームは Apple / Mux / Unified Streaming が検証用に公開しているサンプルです。
+ブラウザ試験は内蔵メディアだけで動作し、外部サンプルは通信を遮断します。外部の配信元を利用する場合、配信元の稼働・CORS・対応コーデックに依存します。
 
-## 構成
+`media/` の合成サンプルは `bash scripts/generate-fixtures.sh`（FFmpeg / libx264）で再生成できます。`vendor/hls.min.js` はnpm配布の hls.js 1.5.18で、ソースマップ参照のみ除去しています。ライセンスは `vendor/hls-LICENSE.txt` に同梱しています。
 
-- `index.html` — ページ本体
-- `style.css` — スタイル
-- `app.js` — プレイヤーと判定ロジック（hls.js は CDN から読み込み）
+本番と同じ単体の Workers モジュールは `node scripts/build-worker.mjs /tmp/hls-worker.mjs` で組み立てられます。公開ファイルだけを明示的に含め、HLSのMIMEとメディアのRange応答をテストで確認します。

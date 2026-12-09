@@ -20,6 +20,11 @@ jobs:
           test -f app.js
       - name: Syntax-check JavaScript
         run: node --check app.js
+      - name: Browser playback regression tests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
       - name: Check index.html references local assets
         run: |
           grep -q 'href="style.css"' index.html
