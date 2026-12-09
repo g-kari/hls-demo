@@ -193,7 +193,7 @@
         <select id="audio-track-select" disabled></select>
         <span class="note">マスタープレイリスト側にだけEXT-X-MEDIAの音声グループ（BipBop Audio 1 / 2）がある。切替はhls.js再生時のみ可能で、ネイティブ再生ではJavaScriptから音声トラックを選ぶAPI自体がない。</span>
       </div>
-      <p class="note">検証に使う音声のみストリームは、BipBopのマスタープレイリストに含まれる音声のみバリアント（CODECSがmp4a.40.2のみ、映像トラックなし）のメディアプレイリストである。プレイリスト・セグメントとも200応答と <code>Access-Control-Allow-Origin: *</code> を実リクエストで確認済み。再生が始まるとMedia Session APIにメタデータを設定するので、対応環境ではロック画面やメディアコントロールに曲名が表示される。</p>
+      <p class="note">音声のみストリームは、Elephants Dreamの音声レンディション単体（AACセグメントが個別ファイルのメディアプレイリスト）を既定とし、BipBopのマスタープレイリストに含まれる音声のみバリアント（CODECSがmp4a.40.2のみ、映像トラックなし。ただし単一AACファイルへのバイトレンジ方式）も切り替えて試せる。いずれもプレイリスト・セグメントとも200応答と <code>Access-Control-Allow-Origin: *</code> を実リクエストで確認済み。再生が始まるとMedia Session APIにメタデータを設定するので、対応環境ではロック画面やメディアコントロールに曲名が表示される。</p>
     </div>
     <div class="stats">
       <h3>音声の実測値</h3>
