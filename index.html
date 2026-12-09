@@ -6,7 +6,7 @@
 <title>HLSクライアント制限デモ</title>
 <meta name="description" content="HLSストリーミング再生時にブラウザ・OSごとに異なるクライアント側の制限を、その場で判定して可視化するデモサイト。">
 <link rel="stylesheet" href="style.css">
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
+<script defer src="vendor/hls.min.js"></script>
 </head>
 <body>
 <header>
@@ -16,10 +16,11 @@
 </header>
 
 <main>
+<noscript><p>このデモを使うにはJavaScriptを有効にしてください。</p></noscript>
 <section id="diagram">
   <h2>HLS再生の流れと、制限がかかる場所</h2>
   <p>HLSの再生は「プレイリスト取得 → セグメント取得 → デコード → 表示」の流れで進む。制限は各段階に別々の理由で存在する。下の図の番号は、このページ下部の判定項目と対応している。</p>
-  <div class="diagram-scroll">
+  <div class="diagram-scroll" tabindex="0" role="region" aria-label="HLSの流れ（横スクロールできます）">
   <svg viewBox="0 0 960 190" role="img" aria-label="HLS再生パイプラインと制限ポイントの図">
     <defs>
       <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -75,22 +76,30 @@
   <h2>プレイヤーで試す</h2>
   <div class="player-grid">
     <div class="player-main">
-      <video id="video" controls playsinline muted></video>
+      <video id="video" controls playsinline aria-label="HLS映像プレイヤー"></video>
       <div class="controls-row">
         <label for="stream-select">ストリーム</label>
         <select id="stream-select"></select>
-        <span id="engine-badge" class="badge">未開始</span>
+        <span id="engine-badge" class="badge" role="status">未開始</span>
+      </div>
+      <div class="controls-row">
+        <label for="playback-engine">再生方式</label>
+        <select id="playback-engine">
+          <option value="auto">自動</option>
+          <option value="native">ネイティブ（ブラウザ内蔵）</option>
+          <option value="hlsjs">hls.js</option>
+        </select>
       </div>
       <div class="controls-row">
         <label for="abr-mode">ABR</label>
-        <select id="abr-mode">
+        <select id="abr-mode" disabled>
           <option value="auto">自動（帯域に追随）</option>
           <option value="manual">手動（レベル固定）</option>
         </select>
         <label for="level-select">レベル</label>
         <select id="level-select" disabled></select>
       </div>
-      <p class="note">再生方式は環境で自動的に決まる。Safari系はブラウザ内蔵のネイティブ再生、それ以外は hls.js が MSE 経由で再生する。方式によってABRの制御可否や取得できる統計が変わる点が、制限そのものの一例である。</p>
+      <p class="note">自動では hls.js を優先し、初期化できないときはブラウザ内蔵のHLSを使う。両方を選べる場合は同じ映像を見比べられる。手動なら次のストリームでも同じ解像度を優先し、なければ最初の画質を選ぶ。</p>
     </div>
     <div class="stats">
       <h3>再生中の実測値</h3>
@@ -112,17 +121,17 @@
 
 <section id="checks">
   <h2>このクライアントの制限一覧</h2>
-  <p>ページ読み込み時に自動で判定する。自動再生だけは、実際に再生を試みる必要があるためボタンから実行する。</p>
+  <p>APIの申告と、実際の再生結果を分けて表示する。未操作の再生はページ表示時に、ボタン操作後の再生は各ボタンから試す。</p>
 
   <h3><span class="pin-num">1</span> 取得・再生方式</h3>
   <table class="check-table">
     <tbody>
       <tr><th>ネイティブHLS再生</th><td id="check-native-hls" class="result">判定中</td>
-        <td class="why">HLSはApple発祥の規格で、Safariはブラウザ自体が再生する。ChromeやFirefoxはネイティブ対応せず、MSEとhls.jsの組み合わせが前提になる。方式が違うと、使えるAPIも統計情報も変わる。</td></tr>
+        <td class="why">ブラウザ自身の対応申告。maybe は実再生の保証ではない。「再生方式」でネイティブを選ぶと、同じ映像で実際に確認できる。</td></tr>
       <tr><th>MSE（Media Source Extensions）</th><td id="check-mse" class="result">判定中</td>
-        <td class="why">hls.jsはMSEにセグメントを流し込んで再生する。iPhoneのSafariは長くMSE未対応だったため、hls.jsが動かずネイティブ再生に任せるしかなかった。</td></tr>
+        <td class="why">hls.js は MSE や対応する Managed Media Source を使い、メディアの断片を渡す。APIの有無と個々の形式が再生できるかは別。</td></tr>
       <tr><th>hls.js 動作可否</th><td id="check-hlsjs" class="result">判定中</td>
-        <td class="why">MSEが使える環境でのみhls.jsは動作する。動けばABRの制御や統計取得が可能になる反面、実装と検証は配信側の責任になる。</td></tr>
+        <td class="why">ライブラリが読み込まれ、このブラウザで初期化できるかを見る。個々の配信元への接続や再生成功を意味しない。</td></tr>
       <tr><th>fMP4 / CMAF セグメント</th><td id="check-fmp4" class="result">判定中</td>
         <td class="why">MSE経由の再生では、コンテナ形式の対応がブラウザごとに異なる。TS前提の実装とfMP4前提の実装が混在するため、配信側は形式ごとに検証が必要になる。</td></tr>
     </tbody>
@@ -139,20 +148,20 @@
         <td class="why">SafariとiOSの標準DRM。ライセンス取得の手順が他方式と異なり、Safari向けだけ実装が分岐する典型例である。</td></tr>
     </tbody>
   </table>
-  <p class="note">判定は <code>requestMediaKeySystemAccess</code> に一般的な構成を渡した結果であり、実際の配信では堅牢性レベル（ハードウェアDRM必須など）の要求でさらに絞られる。</p>
+  <p class="note">ここで調べるのは、ブラウザがテスト用のDRM構成を受け付けるかどうか。ライセンス取得・復号・保護映像の再生は試していない。</p>
 
   <h3><span class="pin-num">3</span> 再生ポリシー</h3>
   <table class="check-table">
     <tbody>
-      <tr><th>ミュート自動再生</th><td id="check-autoplay-muted" class="result">未実行</td>
+      <tr><th>ボタン操作後：ミュート映像</th><td id="check-autoplay-muted" class="result" aria-live="polite">未実行</td>
         <td class="why">音のない再生は多くのブラウザで許可される。プレビューや背景動画はこの前提で設計される。</td></tr>
-      <tr><th>音あり自動再生</th><td id="check-autoplay-sound" class="result">未実行</td>
+      <tr><th>ボタン操作後：音あり映像</th><td id="check-autoplay-sound" class="result" aria-live="polite">未実行</td>
         <td class="why">音ありの自動再生は、ユーザーがページを操作した履歴などの条件を満たさないとブロックされる。広告の暴発を防ぐための制限である。</td></tr>
     </tbody>
   </table>
   <div class="controls-row">
-    <button id="btn-autoplay-test" type="button">自動再生を実際に試す</button>
-    <span id="autoplay-note" class="note">テスト用の短い映像を画面外で再生試行し、成功したかどうかだけを記録する。</span>
+    <button id="btn-autoplay-test" type="button">ボタン操作で映像再生を試す</button>
+    <span id="autoplay-note" class="note">同じ短いMP4で比較する。クリック自体が再生許可に影響するため、操作なしの自動再生とは別。</span>
   </div>
 
   <h3><span class="pin-num">4</span> 表示まわり</h3>
@@ -164,15 +173,18 @@
         <td class="why">iPhoneのSafariでは要素の全画面化ができず、video要素専用の全画面に移行する。その際カスタムUIは使えなくなる。</td></tr>
       <tr><th>AirPlay</th><td id="check-airplay" class="result">判定中</td>
         <td class="why">AirPlayの可否判定はApple系ブラウザの独自イベントでしか取れない。他ブラウザでは投げ先の有無自体を検出できない。</td></tr>
-      <tr><th>playsinline（インライン再生）</th><td id="check-playsinline" class="result">判定中</td>
-        <td class="why">iPhoneでplaysinline属性がない動画は、再生と同時に強制的に全画面へ移行する。ページ内で小さく再生させたい場合は属性が必須になる。</td></tr>
+      <tr><th>playsinline（インライン再生）</th><td id="check-playsinline" class="result" aria-live="polite">判定中</td>
+        <td class="why">属性なしの短い映像を実際に再生し、開始時の全画面への遷移を調べる。端末名だけで結果を決めない。</td></tr>
     </tbody>
   </table>
   <div class="controls-row">
     <button id="btn-inline-test" type="button">playsinlineなしで再生してみる</button>
-    <span class="note">テスト映像が全画面で立ち上がるかどうかを確認する（iPhoneでのみ差が出る）。閉じれば元の画面に戻る。</span>
+    <span class="note">再生開始で全画面になるかを観察する。短い映像が終わると閉じる。</span>
   </div>
-  <video id="inline-test-video" class="test-video" src="" muted loop></video>
+  <div id="inline-probe" hidden>
+    <video id="inline-test-video" class="test-video" muted aria-label="インライン再生テスト"></video>
+    <button id="btn-inline-close" type="button">テストを閉じる</button>
+  </div>
 </section>
 
 <section id="audio">
@@ -182,30 +194,24 @@
   <h3>音声プレイヤーで試す</h3>
   <div class="player-grid">
     <div class="player-main">
-      <audio id="audio" controls></audio>
+      <audio id="audio-player" controls aria-label="HLS音声プレイヤー"></audio>
       <div class="controls-row">
         <label for="audio-stream-select">ストリーム</label>
         <select id="audio-stream-select"></select>
-        <span id="audio-engine-badge" class="badge">未開始</span>
+        <span id="audio-engine-badge" class="badge" role="status">未開始</span>
       </div>
-      <div class="controls-row">
-        <label for="audio-track-select">音声トラック</label>
-        <select id="audio-track-select" disabled></select>
-        <span class="note">マスタープレイリスト側にだけEXT-X-MEDIAの音声グループ（BipBop Audio 1 / 2）がある。切替はhls.js再生時のみ可能で、ネイティブ再生ではJavaScriptから音声トラックを選ぶAPI自体がない。</span>
-      </div>
-      <p class="note">音声のみストリームは、Elephants Dreamの音声レンディション単体（AACセグメントが個別ファイルのメディアプレイリスト）を既定とし、BipBopのマスタープレイリストに含まれる音声のみバリアント（CODECSがmp4a.40.2のみ、映像トラックなし。ただし単一AACファイルへのバイトレンジ方式）も切り替えて試せる。いずれもプレイリスト・セグメントとも200応答と <code>Access-Control-Allow-Origin: *</code> を実リクエストで確認済み。再生が始まるとMedia Session APIにメタデータを設定するので、対応環境ではロック画面やメディアコントロールに曲名が表示される。</p>
+      <p class="note">内蔵サンプル・Elephants Dream・Apple BipBopはいずれも音声だけのHLS。BipBopは1つのAACファイルをバイト範囲で分割して読むサンプル。映像を含むマスターは音声専用の例と分け、下の3トラックのプレイヤーで試す。</p>
     </div>
     <div class="stats">
       <h3>音声の実測値</h3>
       <dl class="stats-list">
         <dt>再生方式</dt><dd id="astat-engine">-</dd>
-        <dt>音声トラック</dt><dd id="astat-track">-</dd>
         <dt>ビットレート</dt><dd id="astat-bitrate">-</dd>
         <dt>バッファ残量</dt><dd id="astat-buffer">-</dd>
         <dt>レイテンシ（ライブ時）</dt><dd id="astat-latency">-</dd>
         <dt>再生状態</dt><dd id="astat-state">-</dd>
       </dl>
-      <p class="note">ネイティブ再生（Safari）ではトラック一覧もビットレートも取得できない。音声でも「取れる情報は再生方式しだい」という制限は映像と同じである。</p>
+      <p class="note">内蔵プレイヤーのビットレートやライブ遅延は、このページでは取得しない。</p>
     </div>
   </div>
 
@@ -231,9 +237,9 @@
   <h3>音声の再生ポリシーとバックグラウンド再生</h3>
   <table class="check-table">
     <tbody>
-      <tr><th>ページ表示直後の音あり自動再生</th><td id="check-audio-autoplay-load" class="result">判定中</td>
-        <td class="why">映像には「ミュートなら自動再生可」という抜け道があるが、音声のみではミュート再生に意味がなく、実質的に音あり自動再生の許可がそのまま必要になる。このページでも読み込み直後に一度だけ試行し、結果を表示している。</td></tr>
-      <tr><th>ボタン操作後の音あり再生</th><td id="check-audio-autoplay-click" class="result">未実行</td>
+      <tr><th>ページ表示直後の音あり自動再生</th><td id="check-audio-autoplay-load" class="result" aria-live="polite">判定中</td>
+        <td class="why">表示直後、HLSとは分けて短い内蔵AAC音声を一度だけ試す。ポリシーによる拒否と、形式・通信の失敗は区別する。</td></tr>
+      <tr><th>ボタン操作後の音あり再生</th><td id="check-audio-autoplay-click" class="result" aria-live="polite">未実行</td>
         <td class="why">ユーザー操作をきっかけにした再生は多くのブラウザで許可される。ただし操作自体が許可条件になるため、表示直後の自動再生とは条件が違う点に注意。</td></tr>
       <tr><th>Media Session API</th><td id="check-mediasession" class="result">判定中</td>
         <td class="why">曲名やアートワークをOS側に渡し、ロック画面やイヤホンのボタンで操作できるようにするAPI。バックグラウンド再生を実用にするにはほぼ必須だが、対応と挙動はブラウザごとに異なる。</td></tr>
@@ -253,16 +259,16 @@
   </div>
 
   <h3>音声トラックが多数ある場合（10トラックなど）</h3>
-  <p>多言語配信では、1つの音声グループに10トラック前後が並ぶことがある。仕組みはトラック数に依存せず、マニフェストに全トラックを列挙し、クライアントは選んだ1トラックだけを落とす。10トラックちょうどの公開検証ストリームは確認できなかったため、ここでは音声グループの構造が同じ検証済みサンプル（THEOplayer公開のElephants Dream、音声3トラック：英語／スペイン語／コメンタリー）で実演する。このサンプルは映像つきストリームだが、音声グループの切替を試す目的でaudio要素で再生している（映像は表示されない）。マニフェスト・音声プレイリスト・セグメントとも200応答と <code>Access-Control-Allow-Origin: *</code> を実リクエストで確認済み。</p>
+  <p>多言語配信では、映像とは別に言語ごとの音声を用意する。このデモは同じ映像に440 Hz・550 Hz・660 Hzの合成音を割り当て、音の高さで切替を聞き比べられる。実演は3トラック。</p>
   <div class="player-grid">
     <div class="player-main">
-      <audio id="multi-audio" controls></audio>
+      <video id="multi-video" controls playsinline aria-label="音声3トラック切替プレイヤー"></video>
       <div class="controls-row">
         <label for="multi-track-select">音声トラック</label>
         <select id="multi-track-select" disabled></select>
-        <span id="multi-engine-badge" class="badge">未開始</span>
+        <span id="multi-engine-badge" class="badge" role="status">未開始</span>
       </div>
-      <p class="note">トラックを切り替えると、再生位置は保たれたまま次のセグメント境界から新しい音声に差し替わる。切り替えにかかった時間と、再バッファ（waitingイベント）が起きたかどうかを下の判定欄に実測表示する。</p>
+      <p class="note">再生中にトラックを変えると、hls.js の切替完了通知までの時間と、待機イベントの有無を表示する。実際に新しい音が聞こえた時刻とは異なる。</p>
     </div>
     <div class="stats">
       <h3>マニフェスト上の音声グループ</h3>
@@ -275,10 +281,10 @@
   <table class="check-table">
     <tbody>
       <tr><th>デフォルトトラックの選ばれ方</th><td id="check-multi-default" class="result">判定中</td>
-        <td class="why">選択の優先順位は「DEFAULT=YESのトラック」「AUTOSELECT=YESかつ端末の言語設定とLANGUAGEが一致するトラック」の順が基本。10トラックあっても、配信側がDEFAULTとAUTOSELECTをどう付けるかで初期トラックが決まる。判定欄には、このクライアントでの初期選択とその理由を表示する。</td></tr>
+        <td class="why">マニフェストの DEFAULT・AUTOSELECT・LANGUAGE は、初期トラックを選ぶときの材料。取得できた選択結果のみ表示し、理由は断定しない。</td></tr>
       <tr><th>hls.jsとSafariネイティブでの見え方</th><td id="check-multi-visibility" class="result">判定中</td>
-        <td class="why">hls.jsでは音声トラックをJavaScriptから列挙・切替できる。一方Safariのネイティブ再生では、トラック選択はOS側の音声メニューに委ねられ、ページのJavaScriptからは一覧も選択状態も取得できないことが多い。同じマニフェストでも「配信側がUIを作れるか」が方式で変わる。</td></tr>
-      <tr><th>切替時の遅延・再バッファ</th><td id="check-multi-switch" class="result">未実行</td>
+        <td class="why">hls.js では列挙・切替を試せる。内蔵再生で一覧を取得できない場合は、プレイヤー標準の音声メニューを確認する。</td></tr>
+      <tr><th>切替時の遅延・再バッファ</th><td id="check-multi-switch" class="result" aria-live="polite">未実行</td>
         <td class="why">切替は即座ではなく、次のセグメント境界から反映される。新しいトラックのセグメントを取りに行くため、バッファに余裕がないと短い無音や再バッファが入る。上のセレクトで切り替えると実測値を表示する。</td></tr>
       <tr><th>トラック名・言語ラベルの表示差異</th><td class="result unknown">自動判定不可</td>
         <td class="why">NAME属性とLANGUAGE属性は配信側の自由記述に近い。hls.jsはNAMEをそのまま出すが、Safariのネイティブメニューは言語名をOSの表記で表示するなど、同じトラックでも見え方が一致しない。多言語配信ではラベルの付け方がそのまま使い勝手になる。</td></tr>
@@ -288,7 +294,7 @@
 
 <section id="about">
   <h2>このデモについて</h2>
-  <p>再生しているストリームは、Apple、BipBop、Mux、Unified Streamingが検証用に公開しているサンプルである。判定結果はこのページを開いたブラウザとOSのものであり、同じ端末でもブラウザを変えると結果が変わる。制限の多くは「ブラウザの実装差」と「ユーザー体験を守るためのポリシー」の二つに由来する。</p>
+  <p>内蔵の合成サンプルのほか、Apple・Mux・Unified Streamingの公開サンプルも選べる。外部サンプルの取得に失敗したら、内蔵サンプルでブラウザ側の動作を切り分けられる。判定結果はこのページを開いたブラウザとOSのものであり、同じ端末でもブラウザを変えると結果が変わる。制限の多くは「ブラウザの実装差」と「ユーザー体験を守るためのポリシー」の二つに由来する。</p>
 </section>
 </main>
 
@@ -296,6 +302,6 @@
   <p>HLSクライアント制限デモ / ソース: <a href="https://github.com/g-kari/hls-demo">github.com/g-kari/hls-demo</a></p>
 </footer>
 
-<script src="app.js"></script>
+<script defer src="app.js"></script>
 </body>
 </html>
