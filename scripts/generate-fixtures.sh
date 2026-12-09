@@ -22,3 +22,5 @@ ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=160x90:rate=15
   -pix_fmt yuv420p -c:a aac -b:a 32k -af 'volume=0.15,afade=t=in:d=0.1' -movflags +faststart media/probe.mp4
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=440:sample_rate=48000' \
   -t 1.5 -af 'volume=0.15,afade=t=in:d=0.1' -c:a aac -b:a 32k -movflags +faststart media/probe.m4a
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=440:sample_rate=48000' \
+  -t 12 -af volume=0.10 -c:a aac -b:a 32k -movflags +faststart media/parallel-audio.m4a

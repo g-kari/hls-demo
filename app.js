@@ -103,7 +103,7 @@ function createPlayer(el, badge, hooks = {}) {
   let mediaListeners;
   let deadline;
   const api = { el, get hls() { return hls; }, get engine() { return engine; },
-    get status() { return status; }, get generation() { return generation; }, load };
+    get status() { return status; }, get generation() { return generation; }, load, unload };
   function display(next, detail) {
     if (next !== 'loading') clearTimeout(deadline);
     status = next;
@@ -111,17 +111,22 @@ function createPlayer(el, badge, hooks = {}) {
     badge.textContent = engineLabel(engine) + '：' + detail;
     hooks.state?.(api);
   }
-  function load(url, preferred = 'auto') {
+  function unload() {
     generation++;
-    const current = generation;
     clearTimeout(deadline);
     mediaListeners?.abort();
-    mediaListeners = new AbortController();
     hls?.destroy();
     hls = null;
     el.pause();
     el.removeAttribute('src');
     el.load();
+    engine = 'none';
+    status = 'idle';
+  }
+  function load(url, preferred = 'auto') {
+    unload();
+    const current = generation;
+    mediaListeners = new AbortController();
     const canHls = hlsSupport();
     const canNative = !!nativeSupport(el);
     engine = preferred === 'native' ? (canNative ? 'native' : 'none')
@@ -598,3 +603,141 @@ void renderManifest();
 setResult('check-audio-autoplay-load', '試行中…');
 void probePlayback('check-audio-autoplay-load', { muted:false, audioOnly:true, requireUntouched:true });
 setInterval(() => { updateVideoStats(video); updateAudioStats(audio); }, 500);
+
+(() => {
+  const host = $('audio-lab-list');
+  const source = $('audio-lab-source');
+  const playAll = $('audio-lab-play');
+  const output = $('audio-lab-outcome');
+  const count = $('audio-lab-count');
+  const directURL = 'media/parallel-audio.m4a';
+  let slots = [];
+  let batch = 0;
+  let peak = 0;
+
+  function status(slot, label) {
+    if (slot.state.textContent !== label) slot.state.textContent = label;
+  }
+
+  function measure() {
+    // Compare playheads on successive ticks; not just how many play() calls resolved.
+    let moving = 0;
+    for (const slot of slots) {
+      const el = slot.el;
+      const progressed = el.currentTime > slot.previous + 0.005;
+      if (progressed && !el.paused && !el.seeking && !el.ended) moving++;
+      slot.previous = el.currentTime;
+      if (!el.error && !slot.failure && !slot.stopped && (!slot.player || slot.player.status !== 'error')) {
+        if (el.ended) status(slot,'再生終了');
+        else if (!el.paused && !el.seeking && (progressed || el.readyState >= 3)) status(slot,'再生中');
+        else if (!el.paused && !el.seeking) status(slot,'バッファ待ち');
+        else if (el.paused && el.currentTime > 0) status(slot,'一時停止');
+        else if (el.readyState >= 1) status(slot,'再生待ち');
+      }
+      const pos = el.currentTime.toFixed(1) + ' 秒';
+      if (slot.time.textContent !== pos) slot.time.textContent = pos;
+    }
+    peak = Math.max(peak,moving);
+    const message = '同時に進んだ: ' + moving + ' / 10（ピーク ' + peak + '）';
+    if (count.textContent !== message) count.textContent = message;
+  }
+
+  function reset() {
+    batch++;
+    playAll.disabled = false;
+    peak = 0;
+    slots.forEach(({el,player}) => {
+      if (player) player.unload();
+      else {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      }
+    });
+    host.replaceChildren();
+    slots = [];
+    for (let i = 1; i <= 10; i++) {
+      const li = document.createElement('li');
+      const heading = document.createElement('p');
+      const title = document.createElement('strong');
+      title.textContent = 'プレイヤー ' + i;
+      const time = document.createElement('span');
+      time.className = 'lab-time';
+      time.textContent = '0.0 秒';
+      heading.append(title,time);
+      const el = document.createElement('audio');
+      el.controls = true;
+      el.preload = 'none';
+      el.setAttribute('aria-label','音声プレイヤー ' + i);
+      const state = document.createElement('span');
+      state.className = 'note lab-state';
+      state.textContent = '未読み込み';
+      const engine = document.createElement('span');
+      engine.className = 'badge';
+      li.append(heading, el, state, engine);
+      host.append(li);
+      const slot = {el,state,engine,time,previous:0,player:null,failure:false,stopped:false};
+      slots.push(slot);
+      el.addEventListener('play', () => { slot.failure=false; slot.stopped=false; status(slot,'再生開始待ち'); });
+      el.addEventListener('error', () => status(slot,mediaError(el)));
+      if (source.value === 'hls') {
+        slot.player = createPlayer(el,engine,{
+          state(player) {
+            if (player.status === 'error') status(slot,'読み込み・再生に失敗');
+            if (player.status === 'loading') status(slot,'読み込み中');
+            if (player.status === 'ready' && el.paused) status(slot,'再生待ち');
+          }
+        });
+        slot.player.load(SAMPLE_AUDIO);
+      } else {
+        engine.textContent = 'AAC直再生';
+        el.src = directURL;
+      }
+    }
+    output.textContent = '一斉再生：未実行';
+    measure();
+  }
+
+  source.addEventListener('change', reset);
+  $('audio-lab-stop').addEventListener('click', () => {
+    batch++;
+    for (const slot of slots) {
+      slot.stopped=true;
+      slot.el.pause();
+      if (slot.el.readyState) slot.el.currentTime = 0;
+      if (!slot.el.error && (!slot.player || slot.player.status !== 'error')) status(slot,'停止');
+    }
+    playAll.disabled = false;
+    output.textContent = 'すべて停止（ピークは保持）';
+    measure();
+  });
+  playAll.addEventListener('click', async () => {
+    const current = ++batch;
+    peak = 0;
+    playAll.disabled = true;
+    output.textContent = '10個に同時に再生を要求しました…';
+    const results = await Promise.all(slots.map(async slot => {
+      try {
+        slot.failure = false;
+        slot.stopped = false;
+        if (slot.el.ended) slot.el.currentTime = 0;
+        if (slot.player?.status === 'error') throw new DOMException('Unavailable','NotSupportedError');
+        await playWithTimeout(slot.el);
+        return 'ok';
+      } catch (error) {
+        if (batch === current) {
+          slot.failure=true;
+          status(slot,playbackError(error)[0]);
+        }
+        return error?.name === 'NotAllowedError' ? 'policy' : 'unknown';
+      }
+    }));
+    if (batch !== current) return;
+    const total = kind => results.filter(result => result === kind).length;
+    output.textContent = '再生開始 ' + total('ok') + ' / 10、ポリシー拒否 ' + total('policy') +
+      '、その他の失敗・未判定 ' + total('unknown');
+    playAll.disabled = false;
+  });
+  reset();
+  setInterval(measure,250);
+})();

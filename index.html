@@ -258,6 +258,24 @@
     <span id="audio-autoplay-note" class="note">上の音声プレイヤーで、操作をきっかけにした音あり再生ができるかを確認する。</span>
   </div>
 
+  <h3 id="audio-lab-heading">audio要素を10個並べると？</h3>
+  <p>下は音声トラック10本ではなく、独立した <code>&lt;audio&gt;</code> 10個。ひとつずつでも、一斉にも再生できる。音は同じ440 Hzの小さな合成音。端末の音量を下げてから試せる。</p>
+  <div id="audio-lab" aria-labelledby="audio-lab-heading">
+    <div class="controls-row">
+      <label for="audio-lab-source">10個の配信方式</label>
+      <select id="audio-lab-source">
+        <option value="direct">AACファイル（直再生）</option>
+        <option value="hls">HLS（独立した10プレイヤー）</option>
+      </select>
+      <button id="audio-lab-play" type="button">10個を一斉再生</button>
+      <button id="audio-lab-stop" type="button">すべて停止</button>
+    </div>
+    <p id="audio-lab-note" class="note">AACの直再生は事前読み込みを要求しない。HLSを選ぶと10個の読み込みを始める。どちらも同じURLを使うため、通信が必ず10倍になるわけではない。</p>
+    <p id="audio-lab-count" class="lab-count">同時に進んだ: 0 / 10（ピーク 0）</p>
+    <p id="audio-lab-outcome" class="note" role="status">一斉再生：未実行</p>
+    <ol class="audio-lab-grid" id="audio-lab-list"></ol>
+  </div>
+
   <h3>音声トラックが多数ある場合（10トラックなど）</h3>
   <p>多言語配信では、映像とは別に言語ごとの音声を用意する。このデモは同じ映像に440 Hz・550 Hz・660 Hzの合成音を割り当て、音の高さで切替を聞き比べられる。実演は3トラック。</p>
   <div class="player-grid">
